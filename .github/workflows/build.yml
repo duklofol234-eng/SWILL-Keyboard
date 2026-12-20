@@ -1,4 +1,4 @@
-name: SWILL Keyboard Alpha
+name: SWILL Keyboard 0.3 Alpha
 
 on:
   push:
@@ -22,6 +22,7 @@ jobs:
       - name: Prepare Android SDK
         run: |
           echo "Using preinstalled Android SDK"
+          echo "ANDROID_HOME=$ANDROID_HOME"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
@@ -76,8 +77,8 @@ jobs:
                   applicationId = "com.swill.keyboard"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "0.2-alpha"
+                  versionCode = 3
+                  versionName = "0.3-alpha"
               }
 
               compileOptions {
@@ -101,11 +102,14 @@ jobs:
 
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true">
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
                   </activity>
 
                   <service
@@ -121,6 +125,7 @@ jobs:
                       <meta-data
                           android:name="android.view.im"
                           android:resource="@xml/method"/>
+
                   </service>
 
               </application>
@@ -131,13 +136,403 @@ jobs:
           <input-method
               xmlns:android="http://schemas.android.com/apk/res/android"
               android:settingsActivity="com.swill.keyboard.MainActivity">
+
               <subtype
                   android:imeSubtypeLocale="ru_RU"
                   android:imeSubtypeMode="keyboard"/>
+
               <subtype
                   android:imeSubtypeLocale="en_US"
                   android:imeSubtypeMode="keyboard"/>
+
           </input-method>
+          EOF
+
+          cat > app/src/main/java/com/swill/keyboard/MainActivity.kt <<'EOF'
+          package com.swill.keyboard
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.View
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.*
+
+          class MainActivity : Activity() {
+
+              private val prefs by lazy {
+                  getSharedPreferences("swill", MODE_PRIVATE)
+              }
+
+              private lateinit var content: LinearLayout
+
+              private fun dp(value: Int): Int =
+                  (value * resources.displayMetrics.density + 0.5f).toInt()
+
+              private fun panel(): GradientDrawable {
+                  return GradientDrawable(
+                      GradientDrawable.Orientation.TOP_BOTTOM,
+                      intArrayOf(
+                          Color.parseColor("#292929"),
+                          Color.parseColor("#111111")
+                      )
+                  ).apply {
+                      cornerRadius = dp(15).toFloat()
+                      setStroke(dp(1), Color.parseColor("#393939"))
+                  }
+              }
+
+              private fun put(view: View, margin: Int = 8) {
+                  val params = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  )
+                  params.bottomMargin = dp(margin)
+                  content.addView(view, params)
+              }
+
+              private fun label(
+                  value: String,
+                  size: Float = 16f,
+                  centered: Boolean = false
+              ): TextView {
+                  val view = TextView(this).apply {
+                      text = value
+                      textSize = size
+                      setTextColor(Color.WHITE)
+                      gravity = if (centered) Gravity.CENTER else Gravity.START
+                      setPadding(dp(4), dp(6), dp(4), dp(6))
+                  }
+                  put(view)
+                  return view
+              }
+
+              private fun section(value: String) {
+                  label(value, 14f).apply {
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#BBBBBB"))
+                      letterSpacing = 0.12f
+                      setPadding(dp(4), dp(22), dp(4), dp(6))
+                  }
+              }
+
+              private fun button(
+                  value: String,
+                  action: () -> Unit
+              ): Button {
+                  val view = Button(this).apply {
+                      text = value
+                      textSize = 16f
+                      isAllCaps = false
+                      setTextColor(Color.WHITE)
+                      background = panel()
+                      minHeight = dp(54)
+                      setPadding(dp(12), dp(12), dp(12), dp(12))
+                      setOnClickListener { action() }
+                  }
+                  put(view)
+                  return view
+              }
+
+              private fun toggle(
+                  title: String,
+                  key: String,
+                  initial: Boolean
+              ) {
+                  val view = Switch(this).apply {
+                      text = title
+                      textSize = 16f
+                      setTextColor(Color.WHITE)
+                      background = panel()
+                      setPadding(dp(15), dp(14), dp(15), dp(14))
+                      isChecked = prefs.getBoolean(key, initial)
+                      setOnCheckedChangeListener { _, value ->
+                          prefs.edit().putBoolean(key, value).apply()
+                      }
+                  }
+                  put(view)
+              }
+
+              private fun slider(
+                  title: String,
+                  key: String,
+                  minimum: Int,
+                  maximum: Int,
+                  initial: Int,
+                  suffix: String = ""
+              ) {
+                  val current = prefs.getInt(key, initial)
+                      .coerceIn(minimum, maximum)
+
+                  val titleView = label("$title: $current$suffix", 15f)
+
+                  val bar = SeekBar(this).apply {
+                      max = maximum - minimum
+                      progress = current - minimum
+
+                      setOnSeekBarChangeListener(
+                          object : SeekBar.OnSeekBarChangeListener {
+                              override fun onProgressChanged(
+                                  seekBar: SeekBar?,
+                                  progress: Int,
+                                  fromUser: Boolean
+                              ) {
+                                  val value = minimum + progress
+                                  titleView.text = "$title: $value$suffix"
+                                  prefs.edit().putInt(key, value).apply()
+                              }
+
+                              override fun onStartTrackingTouch(
+                                  seekBar: SeekBar?
+                              ) {}
+
+                              override fun onStopTrackingTouch(
+                                  seekBar: SeekBar?
+                              ) {}
+                          }
+                      )
+                  }
+
+                  put(bar, 14)
+              }
+
+              private fun choice(
+                  title: String,
+                  key: String,
+                  options: Array<String>,
+                  initial: Int
+              ) {
+                  var selected = prefs.getInt(key, initial)
+                      .coerceIn(0, options.lastIndex)
+
+                  lateinit var view: Button
+
+                  view = button("$title: ${options[selected]}") {
+                      AlertDialog.Builder(this)
+                          .setTitle(title)
+                          .setSingleChoiceItems(
+                              options, selected
+                          ) { dialog, index ->
+                              selected = index
+                              prefs.edit().putInt(key, index).apply()
+                              view.text = "$title: ${options[index]}"
+                              dialog.dismiss()
+                          }
+                          .setNegativeButton("Отмена", null)
+                          .show()
+                  }
+              }
+
+              private fun personalDictionary() {
+                  val words = prefs.getStringSet(
+                      "personal_words", emptySet()
+                  ).orEmpty().sorted()
+
+                  val field = EditText(this).apply {
+                      hint = "По одному слову в строке"
+                      setText(words.joinToString("\n"))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.GRAY)
+                      minLines = 5
+                      maxLines = 12
+                      gravity = Gravity.TOP
+                      inputType = InputType.TYPE_CLASS_TEXT or
+                          InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                          InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                      setPadding(dp(20), dp(12), dp(20), dp(12))
+                  }
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Личный словарь")
+                      .setMessage(
+                          "Добавляй имена, сленг и другие слова. " +
+                          "До 2000 слов. Хранятся только на устройстве."
+                      )
+                      .setView(field)
+                      .setPositiveButton("Сохранить") { _, _ ->
+                          val updated = field.text.toString()
+                              .split(Regex("\\s+"))
+                              .map { it.trim().lowercase() }
+                              .filter {
+                                  it.length in 1..32 &&
+                                  it.all { ch -> ch.isLetter() }
+                              }
+                              .distinct()
+                              .take(2000)
+                              .toSet()
+
+                          prefs.edit()
+                              .putStringSet("personal_words", updated)
+                              .apply()
+
+                          Toast.makeText(
+                              this,
+                              "Сохранено слов: ${updated.size}",
+                              Toast.LENGTH_SHORT
+                          ).show()
+                      }
+                      .setNegativeButton("Отмена", null)
+                      .show()
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  window.statusBarColor = Color.BLACK
+                  window.navigationBarColor = Color.BLACK
+
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(Color.BLACK)
+                  }
+
+                  content = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(18), dp(28), dp(18), dp(40))
+                  }
+
+                  scroll.addView(content)
+                  setContentView(scroll)
+
+                  label("S W I L L", 34f, true).apply {
+                      setTypeface(null, Typeface.BOLD)
+                  }
+
+                  label("K E Y B O A R D", 14f, true)
+                  label("Пиши как хочешь.", 18f, true)
+                  label("v0.3 Alpha", 13f, true).setTextColor(Color.GRAY)
+
+                  section("ПОДКЛЮЧЕНИЕ")
+
+                  button("1. Активировать клавиатуру") {
+                      startActivity(
+                          Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+                      )
+                  }
+
+                  button("2. Выбрать SWILL Keyboard") {
+                      val manager = getSystemService(
+                          Context.INPUT_METHOD_SERVICE
+                      ) as InputMethodManager
+
+                      manager.showInputMethodPicker()
+                  }
+
+                  section("ПРОВЕРКА")
+
+                  put(EditText(this).apply {
+                      hint = "Попробуй написать что-нибудь..."
+                      setHintTextColor(Color.GRAY)
+                      setTextColor(Color.WHITE)
+                      textSize = 18f
+                      minLines = 3
+                      maxLines = 6
+                      gravity = Gravity.TOP
+                      background = panel()
+                      inputType = InputType.TYPE_CLASS_TEXT or
+                          InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                      setPadding(dp(14), dp(14), dp(14), dp(14))
+                  })
+
+                  section("КЛАВИАТУРА")
+
+                  slider("Высота клавиш", "height", 44, 72, 58, " dp")
+                  slider("Размер букв", "font", 15, 26, 21, " sp")
+
+                  toggle("Вибрация", "haptic", true)
+                  toggle("Анимация нажатий", "animation", true)
+                  toggle("Ряд цифр", "numbers", true)
+                  toggle("Ряд символов", "punctuation", true)
+                  toggle("Автозаглавная буква", "capital", true)
+
+                  section("ОФОРМЛЕНИЕ")
+
+                  choice(
+                      "Тема",
+                      "theme",
+                      arrayOf(
+                          "SWILL Classic",
+                          "SWILL Midnight",
+                          "SWILL Glass"
+                      ),
+                      2
+                  )
+
+                  section("СНЕГОПАД")
+
+                  toggle("Падающий снег", "snow", true)
+
+                  slider(
+                      "Количество снежинок",
+                      "snow_count", 20, 200, 110
+                  )
+
+                  slider(
+                      "Размер снежинок",
+                      "snow_size", 50, 200, 100, "%"
+                  )
+
+                  slider(
+                      "Скорость снегопада",
+                      "snow_speed", 25, 200, 100, "%"
+                  )
+
+                  slider(
+                      "Непрозрачность",
+                      "snow_opacity", 10, 100, 80, "%"
+                  )
+
+                  section("УМНЫЙ ВВОД")
+
+                  choice(
+                      "Режим Т9",
+                      "t9_mode",
+                      arrayOf(
+                          "Выключен",
+                          "Только подсказки",
+                          "Автоматический"
+                      ),
+                      2
+                  )
+
+                  button("Личный словарь") {
+                      personalDictionary()
+                  }
+
+                  label(
+                      "После автокоррекции нажми удаление один раз, " +
+                      "чтобы вернуть исходное слово.",
+                      14f
+                  ).setTextColor(Color.LTGRAY)
+
+                  section("КОНФИДЕНЦИАЛЬНОСТЬ")
+
+                  label(
+                      "Клавиатура работает без интернета. " +
+                      "История переписки и нажатий не сохраняется. " +
+                      "Слова личного словаря добавляются вручную.",
+                      14f
+                  ).setTextColor(Color.LTGRAY)
+
+                  section("О ПРИЛОЖЕНИИ")
+
+                  label("SWILL Keyboard", 20f, true)
+                  label("0.3 Alpha • Swill Way", 14f, true)
+
+                  label(
+                      "Для применения настроек закрой и снова " +
+                      "открой клавиатуру.",
+                      13f, true
+                  ).setTextColor(Color.GRAY)
+              }
+          }
           EOF
 
           cat > app/src/main/java/com/swill/keyboard/SnowLayout.kt <<'EOF'
@@ -147,6 +542,7 @@ jobs:
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
+          import android.os.SystemClock
           import android.widget.LinearLayout
           import kotlin.math.sin
           import kotlin.random.Random
@@ -156,200 +552,505 @@ jobs:
               private data class Flake(
                   var x: Float,
                   var y: Float,
-                  val speed: Float,
                   val radius: Float,
-                  val alpha: Int,
-                  val phase: Float
+                  val speed: Float,
+                  val phase: Float,
+                  val opacity: Int
               )
+
+              private val particles = ArrayList<Flake>()
 
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                   color = Color.WHITE
               }
 
-              private val flakes = mutableListOf<Flake>()
-              private var time = 0f
+              private val density = resources.displayMetrics.density
 
-              var snowEnabled = true
-                  set(value) {
-                      field = value
-                      if (value) invalidate()
+              private var enabledSnow = true
+              private var running = false
+              private var count = 110
+              private var sizeFactor = 1f
+              private var speedFactor = 1f
+              private var opacityFactor = 0.8f
+              private var lastFrame = 0L
+              private var elapsed = 0f
+
+              init {
+                  orientation = VERTICAL
+                  setBackgroundColor(Color.BLACK)
+                  clipChildren = true
+                  clipToPadding = true
+              }
+
+              fun configure(
+                  enabled: Boolean,
+                  amount: Int,
+                  size: Int,
+                  speed: Int,
+                  opacity: Int
+              ) {
+                  enabledSnow = enabled
+                  count = amount.coerceIn(20, 200)
+                  sizeFactor = size.coerceIn(50, 200) / 100f
+                  speedFactor = speed.coerceIn(25, 200) / 100f
+                  opacityFactor = opacity.coerceIn(10, 100) / 100f
+
+                  regenerate()
+                  invalidate()
+              }
+
+              fun setRunning(value: Boolean) {
+                  running = value
+                  lastFrame = 0L
+                  invalidate()
+              }
+
+              private fun regenerate() {
+                  particles.clear()
+
+                  if (!enabledSnow || width <= 0 || height <= 0) return
+
+                  repeat(count) {
+                      particles.add(
+                          Flake(
+                              x = Random.nextFloat() * width,
+                              y = Random.nextFloat() * height,
+                              radius = (
+                                  1.1f + Random.nextFloat() * 2.1f
+                              ) * density * sizeFactor,
+                              speed = (
+                                  15f + Random.nextFloat() * 42f
+                              ) * density,
+                              phase = Random.nextFloat() * 6.28f,
+                              opacity = Random.nextInt(90, 245)
+                          )
+                      )
                   }
+              }
 
               override fun onSizeChanged(
                   w: Int, h: Int, oldw: Int, oldh: Int
               ) {
                   super.onSizeChanged(w, h, oldw, oldh)
-
-                  if (w == 0 || h == 0 || flakes.isNotEmpty()) return
-
-                  val density = resources.displayMetrics.density
-
-                  repeat(110) {
-                      flakes.add(
-                          Flake(
-                              Random.nextFloat() * w,
-                              Random.nextFloat() * h,
-                              (0.5f + Random.nextFloat() * 1.1f) * density,
-                              (1.1f + Random.nextFloat() * 2.1f) * density,
-                              Random.nextInt(70, 235),
-                              Random.nextFloat() * 6.28f
-                          )
-                      )
-                  }
+                  regenerate()
               }
 
               override fun dispatchDraw(canvas: Canvas) {
                   super.dispatchDraw(canvas)
 
-                  if (!snowEnabled || width == 0 ||
-                      height == 0 || flakes.isEmpty()
+                  if (
+                      !enabledSnow || !running ||
+                      !isShown || width <= 0 || height <= 0
                   ) return
 
-                  time += 0.03f
+                  val now = SystemClock.uptimeMillis()
 
-                  for (flake in flakes) {
+                  val delta = if (lastFrame == 0L) {
+                      0.033f
+                  } else {
+                      ((now - lastFrame) / 1000f).coerceIn(0f, 0.06f)
+                  }
 
-                      paint.alpha = flake.alpha
-                      canvas.drawCircle(
-                          flake.x, flake.y, flake.radius, paint
-                      )
+                  lastFrame = now
+                  elapsed += delta
 
-                      flake.y += flake.speed
+                  val saved = canvas.save()
+
+                  canvas.clipRect(0, 0, width, height)
+
+                  for (flake in particles) {
+                      flake.y += flake.speed * speedFactor * delta
+
                       flake.x += sin(
-                          (time + flake.phase).toDouble()
-                      ).toFloat() * 0.6f
+                          elapsed * 1.3f + flake.phase
+                      ) * density * 8f * delta
 
-                      if (flake.y > height + 4f) {
-                          flake.y = -4f
+                      if (flake.y > height + flake.radius) {
+                          flake.y = -flake.radius
                           flake.x = Random.nextFloat() * width
                       }
 
-                      if (flake.x < -4f) flake.x = width + 4f
-                      if (flake.x > width + 4f) flake.x = -4f
+                      if (flake.x < -flake.radius) {
+                          flake.x = width + flake.radius
+                      }
+
+                      if (flake.x > width + flake.radius) {
+                          flake.x = -flake.radius
+                      }
+
+                      paint.alpha = (
+                          flake.opacity * opacityFactor
+                      ).toInt().coerceIn(0, 255)
+
+                      canvas.drawCircle(
+                          flake.x,
+                          flake.y,
+                          flake.radius,
+                          paint
+                      )
                   }
 
-                  postInvalidateDelayed(33)
+                  canvas.restoreToCount(saved)
+                  postInvalidateDelayed(33L)
               }
 
-              fun resume() {
-                  if (snowEnabled) invalidate()
+              override fun onDetachedFromWindow() {
+                  running = false
+                  super.onDetachedFromWindow()
               }
           }
           EOF
 
-          cat > app/src/main/java/com/swill/keyboard/MainActivity.kt <<'EOF'
+          cat > app/src/main/java/com/swill/keyboard/WordEngine.kt <<'EOF'
           package com.swill.keyboard
 
-          import android.app.Activity
-          import android.os.Bundle
-          import android.content.Intent
-          import android.provider.Settings
-          import android.graphics.Color
-          import android.graphics.Typeface
-          import android.view.Gravity
-          import android.view.inputmethod.InputMethodManager
-          import android.widget.*
+          import kotlin.math.abs
 
-          class MainActivity : Activity() {
+          class WordEngine {
 
-              override fun onCreate(state: Bundle?) {
-                  super.onCreate(state)
+              private val russianText = """
+              привет приветик здарова здорово здравствуй здравствуйте
+              добрый доброе день вечер утро ночь спокойной доброй
+              ночи спасибо благодарю пожалуйста хорошо отлично отлично
+              нормально ладно конечно понятно ясно круто класс супер
+              да нет ага угу ок окей давай пока увидимся завтра
+              сегодня вчера потом сейчас скоро позже раньше недавно
+              время минута минуту секунду секунды час часа часов
+              неделя месяц год лет каждый всегда никогда иногда редко
+              часто опять снова уже ещё еще теперь сразу сначала
+              когда почему зачем откуда куда где какой какая какие
+              сколько кто кого кому чего что как так потому поэтому
+              если или либо чтобы тоже также только просто вообще
+              реально правда возможно наверное точно может можно
+              нельзя нужно надо стоит должен должна должны хочу
+              хочется хочешь хотел хотела хотим делать дела делаешь
+              сделал сделала сделать буду будешь будет будем будете
+              будут был была было были есть нету быть стал стала
+              могу можешь может можем могут смог получится бывает
+              знаешь знаю знает понимаешь понимаю понял поняла
+              думаешь думаю кажется кажется нравится люблю любишь
+              скучаю жду ждать подожди погоди напиши пишу писал
+              писала написать скажи сказал сказала говорить говорю
+              говоришь расскажи покажи смотри смотрю вижу слышу
+              слышишь читаю читать прочитал отправь отправил ответь
+              ответ ответить вопрос сообщение сообщения переписка
+              звонок позвони телефон компьютер ноутбук интернет
+              связь работает работает работа работать школа уроки
+              домой дома дом город улица гулять гуляю идти пошли
+              пойду иду идём идем приехал пришёл пришел ушёл ушел
+              спать сплю проснулся кушать еда вода кофе чай
+              друг друзья подруга девушка парень человек люди
+              брат братан бро мама папа семья любовь любимая
+              любимый солнце солнышко малыш кот кошка собака
+              настроение жизнь мир деньги игра игры играть музыка
+              песня видео фото фотография картинка фильм сериал
+              смотреть скачать установить приложение программа
+              клавиатура клавиши кнопки буквы текст слово слова
+              язык русский английский перевод ошибка ошибки
+              исправить обновление версия новый новая новое
+              старый большая большой маленький красивый красивая
+              хороший хорошая плохой плохо лучше хуже самый самая
+              много мало больше меньше немного несколько всё все
+              ничего никто всегда очень слишком почти совсем прямо
+              здесь там сюда туда рядом далеко вместе один одна
+              два три четыре пять шесть семь восемь девять десять
+              меня тебе тебя мне мой моя мои твой твоя свои
+              себя его ему она они мы вы наш наша ваши ваши
+              это этот эта эти таким такой такая другие другой
+              какой-то теперь без для при про над под после перед
+              между через возле до от за на по из со но ведь
+              даже пока потом кроме дальше внутри первый второй
+              последний конец начало проблема решение помощь помоги
+              удобно неудобно интересно интересно весело смешно
+              крутой красивое готов готово согласен согласна
+              извини извините прости поздравляю удачи спасибо
+              классно прикольно понятно прикол шутка серьёзно
+              серьезно действительно вообще короче короч щас
+              чё че чо чёт чет чётко четко норм нормальный
+              нормас ничё ниче хз спс пж плиз кароч типа
+              блин капец жесть жёстко жестко кайф кайфую
+              лол кек рофл рофлю кринж имба топ жиза ахах
+              ахаха ахахах ахахаха хаха хахаха хахахаха
+              офигеть офигенно офигел пофиг фигня нафиг
+              бля блять блядь бляха пиздец пиздато пизда
+              пиздить пиздишь пиздёж пиздеж пиздюк пизданул
+              нахуй нахуя нахрена похуй похер похуист
+              охуел охуеть охуенно охуенный охуевший
+              ахуел ахуеть ахуенно ахуенный ахуевший
+              заебал заебала заебали заебись заебался
+              заебалась заебаться заебало заебывает
+              хуй хуя хуйня хуйню хуево хуёво хуевый
+              херово хер нихуя нихуёво нихуево
+              сука суки суку сукин ебать ебало ебаный
+              еблан ебанутый ёбаный ёбнутый ебаться
+              долбоеб долбоёб идиот придурок дебил
+              ебашить ебашу ебучий ебаная ебаное
+              разработка разработчик проект дизайн настройки
+              снег снежинки чёрный черный белый градиент
+              сборка андроид гитхаб телеграм ютуб тикток
+              нейросеть интеллект искусственный бесплатно
+              обновить проверка проверить тест тестирование
+              липецк россия москва узбекистан
+              """.trimIndent()
 
-                  val prefs = getSharedPreferences("swill", MODE_PRIVATE)
+              private val englishText = """
+              hello hi hey thanks thank you please welcome
+              good morning night evening today tomorrow yesterday
+              goodbye bye sorry okay nice cool great perfect
+              yes no maybe really sure fine awesome amazing
+              what when where why how who which this that
+              these those there here now later again never
+              always just only something anything nothing
+              love like want need think know understand
+              see look watch listen read write send message
+              reply talk tell say call come going work home
+              school time day week year friend friends family
+              girl boy people world life game music video
+              phone computer keyboard android application app
+              settings language english russian update version
+              developer design snow black white glass style
+              help problem error fix working better best new
+              happy beautiful interesting funny amazing
+              have has had will would could should can cannot
+              doing done make made take give get got
+              your yours mine myself yourself them they
+              with from about because after before some
+              more very much many little first last next
+              still already right wrong true false
+              bro dude lol lmao omg wow cringe bruh
+              fuck fucking fucked shit bitch damn bullshit
+              github telegram youtube internet swill
+              """.trimIndent()
 
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                      setPadding(42, 42, 42, 42)
-                      setBackgroundColor(Color.BLACK)
+              private fun parse(value: String): Set<String> {
+                  return value.split(Regex("\\s+"))
+                      .map { it.lowercase() }
+                      .filter { word ->
+                          word.isNotEmpty() &&
+                          word.all { it.isLetter() }
+                      }
+                      .toSet()
+              }
+
+              private val russian = parse(russianText)
+              private val english = parse(englishText)
+
+              private var dictionary: Set<String> = russian
+              private var lengths = dictionary.groupBy { it.length }
+              private var prefixes = dictionary.groupBy { it.first() }
+
+              private val replacements = mapOf(
+                  "блятт" to "блять",
+                  "блть" to "блять",
+                  "бляь" to "блять",
+                  "привте" to "привет",
+                  "првиет" to "привет",
+                  "превет" to "привет",
+                  "пребет" to "привет",
+                  "привт" to "привет",
+                  "спасбо" to "спасибо",
+                  "спаибо" to "спасибо",
+                  "спасибл" to "спасибо",
+                  "хрошо" to "хорошо",
+                  "хоршо" to "хорошо",
+                  "харашо" to "хорошо",
+                  "пожалуста" to "пожалуйста",
+                  "пожалуйсто" to "пожалуйста",
+                  "здраствуйте" to "здравствуйте",
+                  "севодня" to "сегодня",
+                  "щасже" to "сейчас",
+                  "пиздее" to "пиздец",
+                  "заебис" to "заебись",
+                  "ахуенна" to "ахуенно",
+                  "охуена" to "охуенно",
+                  "helo" to "hello",
+                  "hellp" to "hello",
+                  "teh" to "the",
+                  "thnaks" to "thanks",
+                  "keybaord" to "keyboard"
+              )
+
+              private val previousBuffer = IntArray(65)
+              private val currentBuffer = IntArray(65)
+
+              fun configure(
+                  isEnglish: Boolean,
+                  personal: Set<String>
+              ) {
+                  val base = if (isEnglish) english else russian
+
+                  dictionary = base + personal.filter { word ->
+                      word.isNotEmpty() &&
+                      word.length <= 32 &&
+                      word.all { it.isLetter() }
                   }
 
-                  val title = TextView(this).apply {
-                      text = "S W I L L"
-                      textSize = 36f
-                      setTextColor(Color.WHITE)
-                      typeface = Typeface.DEFAULT_BOLD
-                      gravity = Gravity.CENTER
+                  lengths = dictionary.groupBy { it.length }
+                  prefixes = dictionary.groupBy { it.first() }
+              }
+
+              private fun distance(
+                  a: String,
+                  b: String,
+                  limit: Int
+              ): Int {
+                  if (a == b) return 0
+
+                  if (
+                      abs(a.length - b.length) > limit ||
+                      a.length > 64 || b.length > 64
+                  ) return limit + 1
+
+                  val left = if (a.length <= b.length) a else b
+                  val right = if (a.length <= b.length) b else a
+
+                  var previous = previousBuffer
+                  var current = currentBuffer
+
+                  for (j in 0..left.length) {
+                      previous[j] = j
                   }
 
-                  val subtitle = TextView(this).apply {
-                      text = "KEYBOARD\n\nПиши как хочешь.\n\nv0.2 ALPHA"
-                      textSize = 16f
-                      setTextColor(Color.LTGRAY)
-                      gravity = Gravity.CENTER
-                      setPadding(0, 24, 0, 50)
+                  for (i in right.indices) {
+                      current[0] = i + 1
+                      var minimum = current[0]
+
+                      for (j in left.indices) {
+                          val cost = if (left[j] == right[i]) 0 else 1
+
+                          current[j + 1] = minOf(
+                              previous[j + 1] + 1,
+                              current[j] + 1,
+                              previous[j] + cost
+                          )
+
+                          minimum = minOf(minimum, current[j + 1])
+                      }
+
+                      if (minimum > limit) return limit + 1
+
+                      val swap = previous
+                      previous = current
+                      current = swap
                   }
 
-                  val activate = Button(this).apply {
-                      text = "1. Активировать клавиатуру"
-                      setOnClickListener {
-                          startActivity(
-                              Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+                  return previous[left.length]
+              }
+
+              private fun preserveCase(
+                  source: String,
+                  replacement: String
+              ): String {
+                  return when {
+                      source.length > 1 &&
+                          source.all { it.isUpperCase() } ->
+                          replacement.uppercase()
+
+                      source.firstOrNull()?.isUpperCase() == true ->
+                          replacement.replaceFirstChar { it.uppercase() }
+
+                      else -> replacement
+                  }
+              }
+
+              fun suggestions(source: String): List<String> {
+                  if (source.isEmpty() || source.length > 32) {
+                      return emptyList()
+                  }
+
+                  val word = source.lowercase()
+                  val found = linkedMapOf<String, Int>()
+
+                  replacements[word]?.let {
+                      found[it] = -10
+                  }
+
+                  for (candidate in prefixes[word.first()].orEmpty()) {
+                      if (
+                          candidate != word &&
+                          candidate.startsWith(word)
+                      ) {
+                          val score = candidate.length - word.length
+
+                          found[candidate] = minOf(
+                              found[candidate] ?: Int.MAX_VALUE,
+                              score
                           )
                       }
                   }
 
-                  val select = Button(this).apply {
-                      text = "2. Выбрать SWILL"
-                      setOnClickListener {
-                          val manager = getSystemService(
-                              INPUT_METHOD_SERVICE
-                          ) as InputMethodManager
-                          manager.showInputMethodPicker()
+                  if (word.length >= 3) {
+                      for (size in word.length - 2..word.length + 2) {
+                          for (candidate in lengths[size].orEmpty()) {
+                              if (
+                                  candidate == word ||
+                                  candidate in found
+                              ) continue
+
+                              val score = distance(word, candidate, 2)
+
+                              if (score <= 2) {
+                                  found[candidate] = 10 + score
+                              }
+                          }
                       }
                   }
 
-                  val snow = Switch(this).apply {
-                      text = "  Снегопад"
-                      setTextColor(Color.WHITE)
-                      textSize = 18f
-                      isChecked = prefs.getBoolean("snow", true)
-                      setOnCheckedChangeListener { _, enabled ->
-                          prefs.edit().putBoolean("snow", enabled).apply()
+                  return found.entries
+                      .sortedWith(
+                          compareBy<Map.Entry<String, Int>> { it.value }
+                              .thenBy { it.key.length }
+                      )
+                      .take(3)
+                      .map { preserveCase(source, it.key) }
+              }
+
+              fun correction(source: String): String? {
+                  if (source.isEmpty() || source.length > 32) return null
+
+                  val word = source.lowercase()
+
+                  if (word in dictionary) return null
+
+                  replacements[word]?.let {
+                      return preserveCase(source, it)
+                  }
+
+                  if (word.length < 4) return null
+
+                  if (source.all { it.isUpperCase() }) return null
+
+                  if (source.drop(1).any { it.isUpperCase() }) {
+                      return null
+                  }
+
+                  val limit = if (word.length >= 8) 2 else 1
+
+                  var best: String? = null
+                  var bestScore = limit + 1
+                  var tied = false
+
+                  for (size in word.length - limit..word.length + limit) {
+                      for (candidate in lengths[size].orEmpty()) {
+                          if (candidate.first() != word.first()) continue
+
+                          val score = distance(word, candidate, limit)
+
+                          if (score > limit) continue
+
+                          if (score < bestScore) {
+                              best = candidate
+                              bestScore = score
+                              tied = false
+                          } else if (score == bestScore) {
+                              tied = true
+                          }
                       }
-                      setPadding(0, 30, 0, 10)
                   }
 
-                  val autocorrect = Switch(this).apply {
-                      text = "  Автоисправление Т9"
-                      setTextColor(Color.WHITE)
-                      textSize = 18f
-                      isChecked = prefs.getBoolean("autocorrect", true)
-                      setOnCheckedChangeListener { _, enabled ->
-                          prefs.edit().putBoolean("autocorrect", enabled).apply()
-                      }
-                      setPadding(0, 10, 0, 30)
-                  }
+                  if (tied) return null
 
-                  val test = EditText(this).apply {
-                      hint = "Проверить клавиатуру..."
-                      setHintTextColor(Color.GRAY)
-                      setTextColor(Color.WHITE)
-                      minLines = 2
-                  }
-
-                  val privacy = TextView(this).apply {
-                      text = "Работает без интернета\nИстория ввода не сохраняется"
-                      setTextColor(Color.GRAY)
-                      gravity = Gravity.CENTER
-                      setPadding(0, 36, 0, 0)
-                  }
-
-                  root.addView(title)
-                  root.addView(subtitle)
-                  root.addView(activate)
-                  root.addView(select)
-                  root.addView(snow)
-                  root.addView(autocorrect)
-                  root.addView(test)
-                  root.addView(privacy)
-
-                  val scroll = ScrollView(this).apply {
-                      isFillViewport = true
-                      addView(root)
-                  }
-
-                  setContentView(scroll)
+                  return best?.let { preserveCase(source, it) }
               }
           }
           EOF
@@ -357,112 +1058,147 @@ jobs:
           cat > app/src/main/java/com/swill/keyboard/SwillIME.kt <<'EOF'
           package com.swill.keyboard
 
-          import android.inputmethodservice.InputMethodService
-          import android.view.*
-          import android.view.inputmethod.EditorInfo
+          import android.content.Context
+          import android.content.Intent
+          import android.content.res.ColorStateList
+          import android.content.res.Configuration
           import android.graphics.Color
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.InsetDrawable
+          import android.graphics.drawable.RippleDrawable
           import android.graphics.drawable.StateListDrawable
-          import android.text.InputType
+          import android.inputmethodservice.InputMethodService
           import android.os.Handler
           import android.os.Looper
-          import android.content.Intent
-          import kotlin.math.abs
+          import android.os.SystemClock
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.HapticFeedbackConstants
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.inputmethod.EditorInfo
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.LinearLayout
+          import android.widget.TextView
 
           class SwillIME : InputMethodService() {
 
-              private var russian = true
-              private var upper = false
-              private var symbols = false
-              private var privateField = false
+              private val prefs by lazy {
+                  getSharedPreferences("swill", MODE_PRIVATE)
+              }
 
-              private lateinit var layout: SnowLayout
-              private lateinit var suggestions: LinearLayout
+              private lateinit var root: SnowLayout
+              private val wordEngine = WordEngine()
 
               private val handler = Handler(Looper.getMainLooper())
 
-              private val dictionary = (
-                  "и,в,не,на,я,быть,он,с,что,а,по,это,она,этот,к,но,они,мы," +
-                  "как,из,у,который,то,за,свой,весь,год,от,так,о,для,ты,же," +
-                  "все,тот,мочь,вы,человек,такой,его,сказать,только,или," +
-                  "ещё,бы,себя,один,уже,до,время,если,сам,когда,другой,вот," +
-                  "говорить,наш,мой,знать,стать,при,чтобы,дело,жизнь,кто," +
-                  "первый,очень,два,день,её,новый,рука,даже,во,со,раз,где," +
-                  "там,под,можно,ну,какой,после,их,работа,без,самый,потом," +
-                  "надо,хотеть,ли,слово,идти,большой,должен,место,иметь," +
-                  "видеть,видел,видела,видели,смотреть,смотрел,смотрю," +
-                  "читать,читал,читаю,писать,писал,пишу,слушать,слушал," +
-                  "слышать,слышал,думать,думаю,думаешь,думал,понимать," +
-                  "понимаю,понял,поняла,поняли,спросить,спросил,спросила," +
-                  "ответить,ответил,ответила,делать,делаю,делаешь,делал," +
-                  "делала,делали,сделать,сделал,сделала,сделали,ждать,жду," +
-                  "иду,идёшь,шёл,шла,прийти,пришёл,пришла,пришли,ушёл,ушла," +
-                  "ушли,взять,взял,взяла,дать,дал,дала,могу,можешь,может," +
-                  "можем,можете,нужно,нельзя,помню,помнишь,знаю,знаешь," +
-                  "знает,знаем,хочу,хочешь,хочет,хотим,хотят,люблю,любишь," +
-                  "любит,любят,иди,идём,пойдём,пошли,пойдёшь,приходи,заходи," +
-                  "звони,пиши,жди,посмотри,смотри,слушай,ответь,скажи,спроси," +
-                  "добавь,купи,принеси,помоги,помогите,друг,друзья,подруга," +
-                  "друзей,мама,папа,брат,сестра,семья,дом,домой,школа,школу," +
-                  "урок,уроки,работать,играть,игра,игры,игру,телефон," +
-                  "телефона,интернет,компьютер,сообщение,сообщения,написать," +
-                  "напиши,позвонить,позвони,видео,фото,картинка,музыка,песня," +
-                  "фильм,сериал,книга,гулять,еда,вода,чай,кофе,утро,утром," +
-                  "днём,вечер,вечером,ночь,ночью,сегодня,завтра,вчера,сейчас," +
-                  "щас,теперь,раньше,позже,долго,быстро,медленно,рано,поздно," +
-                  "скоро,недавно,давно,привет,прив,здравствуй,здрасте,пока," +
-                  "свидания,спасибо,спс,большое,пожалуйста,пж,извини," +
-                  "извините,прости,простите,сорян,сори,сорри,да,нет,ок,окей," +
-                  "ладно,договорились,хорошо,хорош,отлично,супер,класс,круто," +
-                  "жесть,офигенно,охрененно,реально,честно,правда,серьёзно," +
-                  "серьезно,конечно,точно,именно,вообще,короче,короч,крч," +
-                  "кстати,кст,значит,просто,типа,может,наверное,наверно," +
-                  "наверняка,вроде,кажется,казалось,еще,много,мало,больше," +
-                  "меньше,лучше,хуже,выше,ниже,тут,здесь,сюда,туда,откуда," +
-                  "почему,потому,зачем,сколько,какая,какие,которая,которые," +
-                  "чей,чья,мой,моя,моё,мои,твой,твоя,твоё,твои,своя,своё," +
-                  "свои,наша,наше,наши,ваш,ваша,ваше,ваши,этого,этому,этой," +
-                  "этих,этим,та,те,того,тому,той,тех,тем,всё,всех,всем,всей," +
-                  "вся,блять,блядь,бля,пиздец,пиздато,нахуй,нахуя,охуел," +
-                  "охуеть,охуенно,ахуеть,ахуел,ахуенно,заебал,заебали,заебись," +
-                  "заебался,заебаться,хуй,хуйня,сука,суки,ебать,ебал,ебу,ебёт," +
-                  "ёбаный,ебаный,пиздеть,пиздишь,пиздёж,охренел,охренеть," +
-                  "офигел,офигеть,чёрт,черт,блин,капец,пздц,ахах,ахаха," +
-                  "ахахах,ахахахах,хах,хаха,хахах,лол,кек,омг,кринж,база," +
-                  "краш,чилить,чилл,вайб,вайбово,рофл,рофлит,имба,изи,нуб," +
-                  "нубик,читер,читерить,душнила,душный," +
-                  "hello,hi,hey,thanks,thank,you,please,sorry,yes,no,okay," +
-                  "good,bad,nice,cool,great,morning,night,evening,today," +
-                  "tomorrow,yesterday,now,friend,friends,love,like,want," +
-                  "know,think,going,come,home,work,school,game,games,play," +
-                  "watch,video,photo,music,song,movie,book,read,write,time," +
-                  "what,when,where,why,how,who,really,maybe,always,never," +
-                  "swill,keyboard,lol,kek,wtf,omg,gg,easy"
-              ).split(",").filter { it.isNotBlank() }
+              private val suggestions = ArrayList<TextView>()
+
+              private var english = false
+              private var symbols = false
+              private var shift = false
+              private var capsLock = false
+
+              private var lastShift = 0L
+              private var privateField = false
+              private var allowWords = true
+
+              private var theme = 2
+              private var mode = 2
+              private var keyHeight = 58
+              private var fontSize = 21f
+
+              private var vibration = true
+              private var animation = true
+              private var autoCapital = true
+
+              private var repeatCount = 0
+
+              private data class UndoCorrection(
+                  val original: String,
+                  val replacement: String,
+                  val separator: String
+              )
+
+              private var undo: UndoCorrection? = null
 
               private val repeatDelete = object : Runnable {
                   override fun run() {
-                      deleteCharacter()
-                      handler.postDelayed(this, 65)
+                      deleteOne()
+                      repeatCount++
+                      handler.postDelayed(
+                          this,
+                          if (repeatCount > 12) 38L else 65L
+                      )
                   }
               }
 
-              private fun dp(value: Int): Int {
-                  return (value * resources.displayMetrics.density).toInt()
-              }
+              private fun dp(value: Int): Int =
+                  (value * resources.displayMetrics.density + 0.5f).toInt()
+
+              override fun onEvaluateFullscreenMode(): Boolean = false
 
               override fun onCreateInputView(): View {
-
-                  layout = SnowLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
+                  root = SnowLayout(this).apply {
+                      layoutParams = ViewGroup.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      )
                       setPadding(dp(2), dp(3), dp(2), dp(5))
-                      snowEnabled = getSharedPreferences(
-                          "swill", MODE_PRIVATE
-                      ).getBoolean("snow", true)
                   }
 
+                  english = prefs.getBoolean("english", false)
+
+                  loadSettings()
                   buildKeyboard()
-                  return layout
+
+                  return root
+              }
+
+              private fun loadSettings() {
+                  theme = prefs.getInt("theme", 2).coerceIn(0, 2)
+                  mode = prefs.getInt("t9_mode", 2).coerceIn(0, 2)
+
+                  keyHeight = prefs.getInt("height", 58)
+                      .coerceIn(44, 72)
+
+                  fontSize = prefs.getInt("font", 21)
+                      .coerceIn(15, 26).toFloat()
+
+                  val landscape = resources.configuration.orientation ==
+                      Configuration.ORIENTATION_LANDSCAPE
+
+                  if (landscape) {
+                      keyHeight = minOf(keyHeight, 38)
+                      fontSize = minOf(fontSize, 18f)
+                  }
+
+                  vibration = prefs.getBoolean("haptic", true)
+                  animation = prefs.getBoolean("animation", true)
+                  autoCapital = prefs.getBoolean("capital", true)
+
+                  wordEngine.configure(
+                      english,
+                      prefs.getStringSet(
+                          "personal_words", emptySet()
+                      ).orEmpty()
+                  )
+
+                  configureSnow()
+              }
+
+              private fun configureSnow() {
+                  if (!::root.isInitialized) return
+
+                  root.configure(
+                      prefs.getBoolean("snow", true),
+                      prefs.getInt("snow_count", 110),
+                      prefs.getInt("snow_size", 100),
+                      prefs.getInt("snow_speed", 100),
+                      prefs.getInt("snow_opacity", 80)
+                  )
               }
 
               override fun onStartInputView(
@@ -471,507 +1207,901 @@ jobs:
               ) {
                   super.onStartInputView(info, restarting)
 
-                  val type = info?.inputType ?: 0
-                  val variation = type and InputType.TYPE_MASK_VARIATION
-                  val inputClass = type and InputType.TYPE_MASK_CLASS
+                  if (!::root.isInitialized) return
+
+                  val type = info?.inputType ?: InputType.TYPE_NULL
+
+                  val inputClass =
+                      type and InputType.TYPE_MASK_CLASS
+
+                  val variation =
+                      type and InputType.TYPE_MASK_VARIATION
 
                   privateField =
-                      (inputClass == InputType.TYPE_CLASS_TEXT &&
-                          variation in listOf(
+                      (
+                          inputClass == InputType.TYPE_CLASS_TEXT &&
+                          variation in setOf(
                               InputType.TYPE_TEXT_VARIATION_PASSWORD,
                               InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
                               InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-                          )) ||
-                      (inputClass == InputType.TYPE_CLASS_NUMBER &&
-                          variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) ||
-                      ((info?.imeOptions ?: 0) and
-                          EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+                          )
+                      ) ||
+                      (
+                          inputClass == InputType.TYPE_CLASS_NUMBER &&
+                          variation ==
+                              InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      ) ||
+                      (
+                          ((info?.imeOptions ?: 0) and
+                              EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+                      )
 
-                  if (::layout.isInitialized) {
-                      layout.snowEnabled = getSharedPreferences(
-                          "swill", MODE_PRIVATE
-                      ).getBoolean("snow", true)
-                      layout.resume()
-                      buildKeyboard()
+                  allowWords =
+                      !privateField &&
+                      inputClass == InputType.TYPE_CLASS_TEXT &&
+                      variation !in setOf(
+                          InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                          InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+                          InputType.TYPE_TEXT_VARIATION_URI,
+                          InputType.TYPE_TEXT_VARIATION_FILTER
+                      ) &&
+                      (type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
+
+                  symbols = false
+                  capsLock = false
+                  shift = false
+                  undo = null
+                  lastShift = 0L
+
+                  loadSettings()
+
+                  if (autoCapital && allowWords) {
+                      shift = shouldCapitalize()
                   }
+
+                  buildKeyboard()
+                  root.setRunning(true)
               }
 
               override fun onFinishInputView(finishingInput: Boolean) {
                   handler.removeCallbacks(repeatDelete)
-                  super.onFinishInputView(finishing)
+                  undo = null
+
+                  if (::root.isInitialized) {
+                      root.setRunning(false)
+                  }
+
+                  super.onFinishInputView(finishingInput)
+              }
+
+              override fun onWindowHidden() {
+                  handler.removeCallbacks(repeatDelete)
+
+                  if (::root.isInitialized) {
+                      root.setRunning(false)
+                  }
+
+                  super.onWindowHidden()
+              }
+
+              override fun onWindowShown() {
+                  super.onWindowShown()
+
+                  if (::root.isInitialized) {
+                      root.setRunning(true)
+                  }
               }
 
               override fun onDestroy() {
                   handler.removeCallbacksAndMessages(null)
+
+                  if (::root.isInitialized) {
+                      root.setRunning(false)
+                  }
+
                   super.onDestroy()
               }
 
-              private fun background(): StateListDrawable {
+              private fun shouldCapitalize(): Boolean {
+                  if (!allowWords || !autoCapital) return false
 
-                  fun shape(top: String, bottom: String): GradientDrawable {
+                  val before = currentInputConnection
+                      ?.getTextBeforeCursor(64, 0)
+                      ?.toString() ?: return false
+
+                  if (before.isEmpty()) return true
+
+                  if (before.last() == '\n') return true
+
+                  if (!before.last().isWhitespace()) return false
+
+                  return before.trimEnd()
+                      .lastOrNull() in listOf('.', '!', '?')
+              }
+
+              private fun backgroundForKey(): Drawable {
+                  fun shape(pressed: Boolean): GradientDrawable {
+                      val colors = when (theme) {
+                          1 -> {
+                              if (pressed) {
+                                  intArrayOf(
+                                      Color.parseColor("#555555"),
+                                      Color.parseColor("#222222")
+                                  )
+                              } else {
+                                  intArrayOf(
+                                      Color.BLACK,
+                                      Color.parseColor("#050505")
+                                  )
+                              }
+                          }
+
+                          2 -> {
+                              if (pressed) {
+                                  intArrayOf(
+                                      Color.parseColor("#BBBBBB"),
+                                      Color.parseColor("#777777"),
+                                      Color.parseColor("#414141")
+                                  )
+                              } else {
+                                  intArrayOf(
+                                      Color.parseColor("#454545"),
+                                      Color.parseColor("#222222"),
+                                      Color.parseColor("#101010")
+                                  )
+                              }
+                          }
+
+                          else -> {
+                              if (pressed) {
+                                  intArrayOf(
+                                      Color.parseColor("#888888"),
+                                      Color.parseColor("#444444")
+                                  )
+                              } else {
+                                  intArrayOf(
+                                      Color.parseColor("#303030"),
+                                      Color.parseColor("#131313")
+                                  )
+                              }
+                          }
+                      }
+
+                      val border = when {
+                          pressed -> "#EEEEEE"
+                          theme == 1 -> "#808080"
+                          theme == 2 -> "#535353"
+                          else -> "#393939"
+                      }
+
                       return GradientDrawable(
                           GradientDrawable.Orientation.TOP_BOTTOM,
-                          intArrayOf(
-                              Color.parseColor(top),
-                              Color.parseColor(bottom)
-                          )
+                          colors
                       ).apply {
                           cornerRadius = dp(9).toFloat()
-                          setStroke(1, Color.parseColor("#3a3a3a"))
+                          setStroke(
+                              maxOf(1, dp(1)),
+                              Color.parseColor(border)
+                          )
                       }
                   }
 
-                  return StateListDrawable().apply {
+                  val states = StateListDrawable().apply {
                       addState(
                           intArrayOf(android.R.attr.state_pressed),
-                          shape("#9a9a9a", "#555555")
+                          shape(true)
                       )
-                      addState(
-                          intArrayOf(),
-                          shape("#2d2d2d", "#121212")
-                      )
+
+                      addState(intArrayOf(), shape(false))
                   }
+
+                  val result: Drawable = if (animation) {
+                      RippleDrawable(
+                          ColorStateList.valueOf(
+                              Color.argb(75, 255, 255, 255)
+                          ),
+                          states,
+                          shape(false)
+                      )
+                  } else {
+                      states
+                  }
+
+                  return InsetDrawable(result, dp(1))
               }
 
               private fun addRow(height: Int): LinearLayout {
-
                   val row = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER
+                      baselineAligned = false
                   }
 
-                  layout.addView(
+                  root.addView(
                       row,
-                      LinearLayout.LayoutParams(-1, dp(height))
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(height)
+                      )
                   )
 
                   return row
               }
 
+              private fun feedback(view: View) {
+                  if (vibration) {
+                      view.performHapticFeedback(
+                          HapticFeedbackConstants.KEYBOARD_TAP
+                      )
+                  }
+              }
+
               private fun key(
                   row: LinearLayout,
-                  label: String,
+                  title: String,
                   weight: Float = 1f,
+                  size: Float = fontSize,
                   action: () -> Unit
               ): TextView {
-
-                  val button = TextView(this).apply {
-                      text = label
+                  val view = TextView(this).apply {
+                      text = title
+                      textSize = size
                       gravity = Gravity.CENTER
-                      textSize = when {
-                          label.length > 3 -> 12f
-                          label.length > 1 -> 15f
-                          label.isEmpty() -> 15f
-                          else -> 20f
-                      }
                       setTextColor(Color.WHITE)
-                      background = background()
+                      includeFontPadding = false
+                      setPadding(0, 0, 0, 0)
+                      isSingleLine = true
                       isClickable = true
                       isFocusable = false
+                      background = backgroundForKey()
+                      contentDescription = title
+
                       setOnClickListener {
-                          performHapticFeedback(
-                              HapticFeedbackConstants.KEYBOARD_TAP
-                          )
+                          feedback(this)
                           action()
                       }
                   }
 
-                  val params = LinearLayout.LayoutParams(
-                      0, -1, weight
-                  ).apply {
-                      setMargins(dp(2), dp(2), dp(2), dp(2))
-                  }
+                  row.addView(
+                      view,
+                      LinearLayout.LayoutParams(
+                          0,
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          weight
+                      )
+                  )
 
-                  row.addView(button, params)
-                  return button
+                  return view
+              }
+
+              private fun alternate(
+                  view: TextView,
+                  action: () -> Unit
+              ) {
+                  view.setOnLongClickListener {
+                      feedback(view)
+                      action()
+                      true
+                  }
               }
 
               private fun buildKeyboard() {
+                  if (!::root.isInitialized) return
 
-                  layout.removeAllViews()
+                  handler.removeCallbacks(repeatDelete)
+                  root.removeAllViews()
+                  suggestions.clear()
 
-                  val toolbar = addRow(34)
+                  val landscape =
+                      resources.configuration.orientation ==
+                          Configuration.ORIENTATION_LANDSCAPE
 
-                  key(toolbar, "⚙", 1.2f) {
-                      startActivity(
-                          Intent(this, MainActivity::class.java)
-                              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      )
+                  val toolbar = addRow(if (landscape) 29 else 37)
+
+                  key(toolbar, "⚙", 1f, 22f) {
+                      openSettings()
                   }
 
-                  key(toolbar, "S W I L L", 7f) {
+                  key(toolbar, "S W I L L", 3.7f, 15f) {
                       val manager = getSystemService(
-                          INPUT_METHOD_SERVICE
-                      ) as android.view.inputmethod.InputMethodManager
+                          Context.INPUT_METHOD_SERVICE
+                      ) as InputMethodManager
 
                       manager.showInputMethodPicker()
-                  }.setTextColor(Color.GRAY)
-
-                  key(toolbar, "❄", 1.2f) {
-                      val prefs = getSharedPreferences(
-                          "swill", MODE_PRIVATE
-                      )
-
-                      val enable = !prefs.getBoolean("snow", true)
-
-                      prefs.edit().putBoolean("snow", enable).apply()
-                      layout.snowEnabled = enable
-                      layout.resume()
                   }
 
-                  suggestions = addRow(38)
-                  updateSuggestions()
+                  val t9Label = when (mode) {
+                      0 -> "T9 ×"
+                      1 -> "T9"
+                      else -> "T9 A"
+                  }
 
-                  val numberRow = addRow(46)
+                  key(toolbar, t9Label, 1.25f, 13f) {
+                      mode = (mode + 1) % 3
+                      prefs.edit().putInt("t9_mode", mode).apply()
+                      undo = null
+                      buildKeyboard()
+                  }
 
-                  val symbolMap = mapOf(
-                      '1' to "!", '2' to "@", '3' to "#", '4' to "\$",
-                      '5' to "%", '6' to "^", '7' to "&", '8' to "*",
-                      '9' to "(", '0' to ")"
+                  key(
+                      toolbar,
+                      if (prefs.getBoolean("snow", true)) "❄" else "❅",
+                      1f,
+                      22f
+                  ) {
+                      val enabled = !prefs.getBoolean("snow", true)
+                      prefs.edit().putBoolean("snow", enabled).apply()
+                      configureSnow()
+                      buildKeyboard()
+                  }
+
+                  if (mode != 0 && !landscape) {
+                      val suggestionRow = addRow(39)
+
+                      if (!allowWords) {
+                          key(
+                              suggestionRow,
+                              if (privateField) {
+                                  "Приватный ввод"
+                              } else {
+                                  "S W I L L"
+                              },
+                              1f,
+                              14f
+                          ) {}
+                      } else {
+                          repeat(3) { index ->
+                              val item = key(
+                                  suggestionRow, "", 1f, 15f
+                              ) {
+                                  val value = suggestions
+                                      .getOrNull(index)
+                                      ?.text?.toString().orEmpty()
+
+                                  if (value.isNotEmpty()) {
+                                      acceptSuggestion(value)
+                                  }
+                              }
+
+                              suggestions.add(item)
+                          }
+                      }
+                  }
+
+                  if (
+                      prefs.getBoolean("numbers", true) ||
+                      symbols
+                  ) {
+                      val digits = addRow(
+                          if (landscape) 32 else 45
+                      )
+
+                      val extras = "!@#\$%^&*()"
+
+                      "1234567890".forEachIndexed { i, digit ->
+                          val view = key(
+                              digits, digit.toString(), 1f, 19f
+                          ) {
+                              insert(digit.toString())
+                          }
+
+                          alternate(view) {
+                              insert(extras[i].toString())
+                          }
+                      }
+                  }
+
+                  if (
+                      prefs.getBoolean("punctuation", true) &&
+                      !symbols && !landscape
+                  ) {
+                      val signs = addRow(41)
+
+                      listOf(
+                          "?", "!", ":", ";", "—",
+                          "\"", "(", ")", "/", "@"
+                      ).forEach { sign ->
+                          key(signs, sign, 1f, 19f) {
+                              insert(sign)
+                          }
+                      }
+                  }
+
+                  if (symbols) {
+                      buildSymbols()
+                  } else {
+                      buildLetters()
+                  }
+
+                  val bottom = addRow(
+                      if (landscape) 39 else keyHeight + 4
                   )
 
-                  for (c in "1234567890") {
-                      val button = key(numberRow, c.toString()) {
-                          insert(c.toString())
-                      }
-
-                      symbolMap[c]?.let { symbol ->
-                          button.setOnLongClickListener {
-                              insert(symbol)
-                              true
-                          }
-                      }
-                  }
-
-                  val rows = when {
-                      symbols -> listOf(
-                          "!@#%&*()",
-                          "?!=+-_:;",
-                          "\"'«»…№~"
-                      )
-
-                      russian -> listOf(
-                          "йцукенгшщзхъ",
-                          "фывапролджэ",
-                          "ячсмитьбю"
-                      )
-
-                      else -> listOf(
-                          "qwertyuiop",
-                          "asdfghjkl",
-                          "zxcvbnm"
-                      )
-                  }
-
-                  rows.forEachIndexed { index, letters ->
-
-                      val row = addRow(58)
-
-                      if (index == 2) {
-                          key(row, if (upper) "⇪" else "⇧", 1.4f) {
-                              upper = !upper
-                              buildKeyboard()
-                          }
-                      }
-
-                      for (c in letters) {
-
-                          val text = if (upper && c.isLetter()) {
-                              c.uppercaseChar().toString()
-                          } else {
-                              c.toString()
-                          }
-
-                          val button = key(row, text) {
-                              insert(text)
-                          }
-
-                          if (c == 'е') {
-                              button.setOnLongClickListener {
-                                  insert(if (upper) "Ё" else "ё")
-                                  true
-                              }
-                          }
-                      }
-
-                      if (index == 2) {
-
-                          val delete = key(row, "⌫", 1.5f) {
-                              deleteCharacter()
-                          }
-
-                          delete.setOnTouchListener { view, event ->
-
-                              when (event.actionMasked) {
-                                  MotionEvent.ACTION_DOWN -> {
-                                      view.isPressed = true
-                                      deleteCharacter()
-                                      handler.removeCallbacks(repeatDelete)
-                                      handler.postDelayed(repeatDelete, 420)
-                                  }
-
-                                  MotionEvent.ACTION_UP,
-                                  MotionEvent.ACTION_CANCEL -> {
-                                      view.isPressed = false
-                                      handler.removeCallbacks(repeatDelete)
-                                  }
-                              }
-
-                              true
-                          }
-                      }
-                  }
-
-                  val bottom = addRow(62)
-
-                  key(bottom, if (symbols) "ABC" else "?123", 1.5f) {
+                  key(
+                      bottom,
+                      if (symbols) "ABC" else "?123",
+                      1.45f,
+                      15f
+                  ) {
                       symbols = !symbols
                       buildKeyboard()
                   }
 
-                  key(bottom, if (russian) "RU" else "EN", 1.25f) {
-                      russian = !russian
+                  key(
+                      bottom,
+                      if (english) "EN" else "RU",
+                      1.2f,
+                      17f
+                  ) {
+                      english = !english
                       symbols = false
+                      capsLock = false
+                      undo = null
+
+                      prefs.edit()
+                          .putBoolean("english", english)
+                          .apply()
+
+                      wordEngine.configure(
+                          english,
+                          prefs.getStringSet(
+                              "personal_words", emptySet()
+                          ).orEmpty()
+                      )
+
                       buildKeyboard()
                   }
 
-                  key(bottom, ",") {
+                  val comma = key(bottom, ",", 0.95f, 23f) {
                       insert(",")
-                  }.setOnLongClickListener {
-                      insert("?")
-                      true
                   }
 
-                  key(bottom, "", 4f) {
-                      tryAutocorrect()
+                  alternate(comma) { insert("?") }
+
+                  val space = key(
+                      bottom, "S W I L L", 4f, 15f
+                  ) {
                       insert(" ")
                   }
 
-                  key(bottom, ".") {
-                      insert(".")
-                  }.setOnLongClickListener {
-                      insert("!")
-                      true
+                  alternate(space) {
+                      val manager = getSystemService(
+                          INPUT_METHOD_SERVICE
+                      ) as InputMethodManager
+                      manager.showInputMethodPicker()
                   }
 
-                  key(bottom, "↵", 1.5f) {
-                      tryAutocorrect()
+                  val dot = key(bottom, ".", 0.95f, 23f) {
+                      insert(".")
+                  }
 
-                      val info = currentInputEditorInfo
-                      val action = (info?.imeOptions ?: 0) and
-                          EditorInfo.IME_MASK_ACTION
+                  alternate(dot) { insert("!") }
 
-                      val canAct = action in listOf(
-                          EditorInfo.IME_ACTION_SEARCH,
-                          EditorInfo.IME_ACTION_GO,
-                          EditorInfo.IME_ACTION_DONE,
-                          EditorInfo.IME_ACTION_NEXT,
-                          EditorInfo.IME_ACTION_SEND
-                      ) && ((info?.imeOptions ?: 0) and
-                          EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+                  key(bottom, "↵", 1.5f, 25f) {
+                      enter()
+                  }
 
-                      if (canAct) {
-                          currentInputConnection
-                              ?.performEditorAction(action)
-                      } else {
-                          insert("\n")
+                  updateSuggestions()
+              }
+
+              private fun buildLetters() {
+                  val rows = if (english) {
+                      listOf(
+                          "qwertyuiop",
+                          "asdfghjkl",
+                          "zxcvbnm"
+                      )
+                  } else {
+                      listOf(
+                          "йцукенгшщзхъ",
+                          "фывапролджэ",
+                          "ячсмитьбю"
+                      )
+                  }
+
+                  rows.forEachIndexed { index, letters ->
+                      val row = addRow(keyHeight)
+
+                      if (index == 2) {
+                          val label = when {
+                              capsLock -> "⇪"
+                              shift -> "⬆"
+                              else -> "⇧"
+                          }
+
+                          key(row, label, 1.4f, 23f) {
+                              val now = SystemClock.uptimeMillis()
+
+                              if (
+                                  lastShift != 0L &&
+                                  now - lastShift < 350L
+                              ) {
+                                  capsLock = true
+                                  shift = true
+                                  lastShift = 0L
+                              } else {
+                                  if (capsLock) {
+                                      capsLock = false
+                                      shift = false
+                                  } else {
+                                      shift = !shift
+                                  }
+
+                                  lastShift = now
+                              }
+
+                              buildKeyboard()
+                          }
+                      }
+
+                      letters.forEach { letter ->
+                          val value = if (shift || capsLock) {
+                              letter.uppercase()
+                          } else {
+                              letter.toString()
+                          }
+
+                          val view = key(row, value) {
+                              insert(value)
+                          }
+
+                          when (letter) {
+                              'е' -> alternate(view) {
+                                  insert(
+                                      if (shift || capsLock) "Ё" else "ё"
+                                  )
+                              }
+
+                              'ь' -> alternate(view) {
+                                  insert(
+                                      if (shift || capsLock) "Ъ" else "ъ"
+                                  )
+                              }
+                          }
+                      }
+
+                      if (index == 2) {
+                          deleteKey(row)
                       }
                   }
               }
 
-              private fun insert(text: String) {
-                  currentInputConnection?.commitText(text, 1)
+              private fun buildSymbols() {
+                  val rows = listOf(
+                      listOf(
+                          "!", "@", "#", "\$", "%", "^",
+                          "&", "*", "(", ")"
+                      ),
+                      listOf(
+                          "-", "+", "=", "_", "[", "]",
+                          "{", "}", "<", ">"
+                      ),
+                      listOf(
+                          "\\", "|", "~", "`", "₽", "€",
+                          "£", "¥", "№"
+                      ),
+                      listOf(
+                          "?", ":", ";", "\"", "'", "/",
+                          "…", "°", "•"
+                      )
+                  )
 
-                  if (upper && text.any { it.isLetter() }) {
-                      upper = false
+                  rows.forEachIndexed { index, symbolsRow ->
+                      val row = addRow(
+                          (keyHeight * 0.82f).toInt()
+                      )
+
+                      symbolsRow.forEach { value ->
+                          key(row, value, 1f, 19f) {
+                              insert(value)
+                          }
+                      }
+
+                      if (index == rows.lastIndex) {
+                          deleteKey(row)
+                      }
+                  }
+              }
+
+              private fun deleteKey(row: LinearLayout) {
+                  val view = key(row, "⌫", 1.55f, 24f) {
+                      deleteOne()
+                  }
+
+                  view.setOnTouchListener { target, event ->
+                      when (event.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              target.isPressed = true
+                              feedback(target)
+
+                              handler.removeCallbacks(repeatDelete)
+
+                              val hadUndo = undo != null
+
+                              deleteOne()
+                              repeatCount = 0
+
+                              handler.postDelayed(
+                                  repeatDelete,
+                                  if (hadUndo) 650L else 420L
+                              )
+
+                              true
+                          }
+
+                          MotionEvent.ACTION_UP,
+                          MotionEvent.ACTION_CANCEL -> {
+                              handler.removeCallbacks(repeatDelete)
+                              target.isPressed = false
+                              true
+                          }
+
+                          else -> true
+                      }
+                  }
+              }
+
+              private fun currentWord(): String {
+                  if (!allowWords) return ""
+
+                  val before = currentInputConnection
+                      ?.getTextBeforeCursor(65, 0)
+                      ?.toString() ?: return ""
+
+                  val word = before.takeLastWhile { it.isLetter() }
+
+                  if (word.length > 32) return ""
+
+                  val previous = before
+                      .dropLast(word.length)
+                      .lastOrNull()
+
+                  if (
+                      previous != null &&
+                      (
+                          previous.isDigit() ||
+                          previous in "@#_/"
+                      )
+                  ) return ""
+
+                  return word
+              }
+
+              private fun updateSuggestions() {
+                  if (
+                      !allowWords ||
+                      mode == 0 ||
+                      suggestions.isEmpty()
+                  ) return
+
+                  val word = currentWord()
+
+                  val candidates = if (word.isEmpty()) {
+                      if (english) {
+                          listOf("Hello", "Thanks", "Please")
+                      } else {
+                          listOf("Привет", "Хорошо", "Спасибо")
+                      }
+                  } else {
+                      wordEngine.suggestions(word)
+                  }
+
+                  suggestions.forEachIndexed { index, view ->
+                      val value = candidates.getOrNull(index).orEmpty()
+                      view.text = value
+                      view.contentDescription = value
+                      view.isEnabled = value.isNotEmpty()
+                  }
+              }
+
+              private fun acceptSuggestion(value: String) {
+                  if (!allowWords || mode == 0) return
+
+                  val connection = currentInputConnection ?: return
+                  val word = currentWord()
+
+                  undo = null
+
+                  connection.beginBatchEdit()
+
+                  try {
+                      if (word.isNotEmpty()) {
+                          val removed = connection
+                              .deleteSurroundingText(word.length, 0)
+
+                          if (!removed) return
+                      }
+
+                      connection.commitText("$value ", 1)
+                  } finally {
+                      connection.endBatchEdit()
+                  }
+
+                  if (!capsLock && shift) {
+                      shift = false
                       buildKeyboard()
                   } else {
                       updateSuggestions()
                   }
               }
 
-              private fun deleteCharacter() {
-                  currentInputConnection
-                      ?.deleteSurroundingTextInCodePoints(1, 0)
-                  updateSuggestions()
-              }
+              private fun tryAutocorrect(separator: String): Boolean {
+                  if (mode != 2 || !allowWords) return false
 
-              private fun currentWord(): String {
+                  val connection = currentInputConnection ?: return false
 
-                  if (privateField) return ""
+                  val selected = connection.getSelectedText(0)
 
-                  val before = currentInputConnection
-                      ?.getTextBeforeCursor(32, 0)
-                      ?.toString() ?: ""
+                  if (!selected.isNullOrEmpty()) return false
 
-                  return before.takeLastWhile { it.isLetter() }
-              }
+                  val next = connection
+                      .getTextAfterCursor(1, 0)
+                      ?.firstOrNull()
 
-              private fun distance(a: String, b: String): Int {
-
-                  var previous = IntArray(b.length + 1) { it }
-
-                  for (i in a.indices) {
-
-                      val next = IntArray(b.length + 1)
-                      next[0] = i + 1
-
-                      for (j in b.indices) {
-                          val cost = if (a[i] == b[j]) 0 else 1
-
-                          next[j + 1] = minOf(
-                              previous[j + 1] + 1,
-                              next[j] + 1,
-                              previous[j] + cost
-                          )
-                      }
-
-                      previous = next
-                  }
-
-                  return previous[b.length]
-              }
-
-              private fun tryAutocorrect() {
-
-                  if (privateField) return
-                  if (!getSharedPreferences("swill", MODE_PRIVATE)
-                          .getBoolean("autocorrect", true)
-                  ) return
+                  if (next?.isLetterOrDigit() == true) return false
 
                   val word = currentWord()
-                  if (word.length < 4) return
 
-                  val lower = word.lowercase()
-                  if (dictionary.contains(lower)) return
+                  if (word.isEmpty()) return false
 
-                  var best: String? = null
-                  var bestDistance = Int.MAX_VALUE
+                  val corrected = wordEngine.correction(word)
+                      ?: return false
 
-                  for (candidate in dictionary) {
-                      if (abs(candidate.length - lower.length) > 2) continue
+                  if (corrected == word) return false
 
-                      val d = distance(lower, candidate)
+                  connection.beginBatchEdit()
 
-                      if (d < bestDistance) {
-                          bestDistance = d
-                          best = candidate
-                      }
-                  }
-
-                  val allowed = if (lower.length >= 7) 2 else 1
-
-                  if (best != null &&
-                      bestDistance in 1..allowed
-                  ) {
-
-                      val replacement =
-                          if (word[0].isUpperCase()) {
-                              best.replaceFirstChar {
-                                  it.uppercaseChar()
-                              }
-                          } else {
-                              best
-                          }
-
-                      val connection = currentInputConnection
-                          ?: return
-
-                      connection.beginBatchEdit()
-                      try {
-                          connection.deleteSurroundingText(
+                  try {
+                      if (!connection.deleteSurroundingText(
                               word.length, 0
                           )
-                          connection.commitText(replacement, 1)
-                      } finally {
-                          connection.endBatchEdit()
+                      ) return false
+
+                      if (!connection.commitText(
+                              corrected + separator, 1
+                          )
+                      ) {
+                          connection.commitText(word, 1)
+                          return false
                       }
+
+                      undo = UndoCorrection(
+                          word,
+                          corrected,
+                          separator
+                      )
+
+                      return true
+                  } finally {
+                      connection.endBatchEdit()
                   }
               }
 
-              private fun updateSuggestions() {
+              private fun insert(value: String) {
+                  val connection = currentInputConnection ?: return
 
-                  if (!::suggestions.isInitialized) return
+                  undo = null
 
-                  suggestions.removeAllViews()
+                  val separator = value in listOf(
+                      " ", ".", ",", "!", "?", ":", ";", "\n"
+                  )
 
-                  if (privateField) {
-                      val label = TextView(this).apply {
-                          text = "Приватный ввод"
-                          gravity = Gravity.CENTER
-                          setTextColor(Color.GRAY)
-                      }
+                  val corrected = separator &&
+                      tryAutocorrect(value)
 
-                      suggestions.addView(
-                          label,
-                          LinearLayout.LayoutParams(-1, -1)
-                      )
-                      return
+                  if (!corrected) {
+                      connection.commitText(value, 1)
                   }
 
-                  val original = currentWord()
-                  val word = original.lowercase()
+                  val oldShift = shift
 
-                  val variants = if (word.isEmpty()) {
-                      if (russian) {
-                          listOf("Привет", "Хорошо", "Спасибо")
-                      } else {
-                          listOf("Hello", "Thanks", "Please")
+                  if (!capsLock) {
+                      if (value.any { it.isLetter() }) {
+                          shift = false
+                      } else if (separator && autoCapital) {
+                          shift = shouldCapitalize()
                       }
+                  }
+
+                  if (oldShift != shift && !symbols) {
+                      buildKeyboard()
                   } else {
-
-                      dictionary.mapNotNull { candidate ->
-
-                          val score = when {
-                              candidate.startsWith(word) ->
-                                  candidate.length - word.length
-
-                              word.length >= 3 &&
-                                  distance(word, candidate) <= 2 ->
-                                  10 + distance(word, candidate)
-
-                              else -> null
-                          }
-
-                          score?.let { candidate to it }
-
-                      }.sortedBy { it.second }
-                          .take(3)
-                          .map { it.first }
+                      updateSuggestions()
                   }
+              }
 
-                  for (variant in variants) {
+              private fun deleteOne() {
+                  val connection = currentInputConnection ?: return
 
-                      val result = if (
-                          original.firstOrNull()?.isUpperCase() == true
-                      ) {
-                          variant.replaceFirstChar { it.uppercaseChar() }
-                      } else {
-                          variant
-                      }
+                  val correction = undo
+                  undo = null
 
-                      val button = key(suggestions, result) {
+                  if (
+                      correction != null &&
+                      allowWords &&
+                      connection.getSelectedText(0).isNullOrEmpty()
+                  ) {
+                      val expected =
+                          correction.replacement + correction.separator
 
-                          val connection = currentInputConnection
-                              ?: return@key
+                      val actual = connection
+                          .getTextBeforeCursor(expected.length, 0)
+                          ?.toString()
 
-                          val existing = currentWord()
-
+                      if (actual == expected) {
                           connection.beginBatchEdit()
+
                           try {
-                              connection.deleteSurroundingText(
-                                  existing.length, 0
-                              )
-                              connection.commitText("$result ", 1)
+                              if (
+                                  connection.deleteSurroundingText(
+                                      expected.length, 0
+                                  )
+                              ) {
+                                  connection.commitText(
+                                      correction.original, 1
+                                  )
+
+                                  updateSuggestions()
+                                  return
+                              }
                           } finally {
                               connection.endBatchEdit()
                           }
-
-                          updateSuggestions()
                       }
-
-                      button.textSize = 15f
                   }
+
+                  if (
+                      !privateField &&
+                      !connection.getSelectedText(0).isNullOrEmpty()
+                  ) {
+                      connection.commitText("", 1)
+                  } else {
+                      connection.deleteSurroundingTextInCodePoints(1, 0)
+                  }
+
+                  updateSuggestions()
+              }
+
+              private fun enter() {
+                  val info = currentInputEditorInfo
+                  val options = info?.imeOptions ?: 0
+                  val action = options and EditorInfo.IME_MASK_ACTION
+
+                  val noAction =
+                      (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+
+                  val supported = action in setOf(
+                      EditorInfo.IME_ACTION_GO,
+                      EditorInfo.IME_ACTION_SEARCH,
+                      EditorInfo.IME_ACTION_NEXT,
+                      EditorInfo.IME_ACTION_DONE,
+                      EditorInfo.IME_ACTION_SEND,
+                      EditorInfo.IME_ACTION_PREVIOUS
+                  )
+
+                  if (!noAction && supported) {
+                      undo = null
+
+                      if (
+                          currentInputConnection
+                              ?.performEditorAction(action) != true
+                      ) {
+                          insert("\n")
+                      }
+                  } else {
+                      insert("\n")
+                  }
+              }
+
+              private fun openSettings() {
+                  val intent = Intent(
+                      this, MainActivity::class.java
+                  ).apply {
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                  }
+
+                  startActivity(intent)
               }
           }
           EOF
@@ -979,13 +2109,13 @@ jobs:
       - name: Compile SWILL Keyboard
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Rename APK
+      - name: Prepare APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk SWILL-0.2-Alpha.apk
+          cp app/build/outputs/apk/debug/app-debug.apk SWILL-0.3-Alpha.apk
 
-      - name: Upload APK
+      - name: Upload SWILL APK
         uses: actions/upload-artifact@v4
         with:
-          name: SWILL-Keyboard-0.2-Alpha
-          path: SWILL-0.2-Alpha.apk
+          name: SWILL-Keyboard-0.3-Alpha
+          path: SWILL-0.3-Alpha.apk
           retention-days: 14

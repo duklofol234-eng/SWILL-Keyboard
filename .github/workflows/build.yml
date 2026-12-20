@@ -1414,7 +1414,7 @@ jobs:
                   val row = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER
-                      baselineAligned = false
+                      isBaselineAligned = false
                   }
 
                   root.addView(
@@ -2106,12 +2106,12 @@ jobs:
           }
           EOF
 
-            - name: Fix Kotlin compilation
-         run: |
-          sed -i 's/baselineAligned = false/isBaselineAligned = false/g' app/src/main/java/com/swill/keyboard/SwillIME.kt
-
       - name: Compile SWILL Keyboard
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Prepare APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SWILL-0.3-Alpha.apk
 
       - name: Upload SWILL APK
         uses: actions/upload-artifact@v4

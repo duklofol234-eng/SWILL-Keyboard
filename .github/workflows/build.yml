@@ -22,7 +22,6 @@ jobs:
       - name: Prepare Android SDK
         run: |
           echo "Using preinstalled Android SDK"
-          echo "ANDROID_HOME=$ANDROID_HOME"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
@@ -35,7 +34,6 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/swill/keyboard
           mkdir -p app/src/main/res/xml
-          mkdir -p app/src/main/res/values
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -78,8 +76,8 @@ jobs:
                   applicationId = "com.swill.keyboard"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "0.1-alpha"
+                  versionCode = 2
+                  versionName = "0.2-alpha"
               }
 
               compileOptions {
@@ -142,6 +140,103 @@ jobs:
           </input-method>
           EOF
 
+          cat > app/src/main/java/com/swill/keyboard/SnowLayout.kt <<'EOF'
+          package com.swill.keyboard
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.widget.LinearLayout
+          import kotlin.math.sin
+          import kotlin.random.Random
+
+          class SnowLayout(context: Context) : LinearLayout(context) {
+
+              private data class Flake(
+                  var x: Float,
+                  var y: Float,
+                  val speed: Float,
+                  val radius: Float,
+                  val alpha: Int,
+                  val phase: Float
+              )
+
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.WHITE
+              }
+
+              private val flakes = mutableListOf<Flake>()
+              private var time = 0f
+
+              var snowEnabled = true
+                  set(value) {
+                      field = value
+                      if (value) invalidate()
+                  }
+
+              override fun onSizeChanged(
+                  w: Int, h: Int, oldw: Int, oldh: Int
+              ) {
+                  super.onSizeChanged(w, h, oldw, oldh)
+
+                  if (w == 0 || h == 0 || flakes.isNotEmpty()) return
+
+                  val density = resources.displayMetrics.density
+
+                  repeat(110) {
+                      flakes.add(
+                          Flake(
+                              Random.nextFloat() * w,
+                              Random.nextFloat() * h,
+                              (0.5f + Random.nextFloat() * 1.1f) * density,
+                              (1.1f + Random.nextFloat() * 2.1f) * density,
+                              Random.nextInt(70, 235),
+                              Random.nextFloat() * 6.28f
+                          )
+                      )
+                  }
+              }
+
+              override fun dispatchDraw(canvas: Canvas) {
+                  super.dispatchDraw(canvas)
+
+                  if (!snowEnabled || width == 0 ||
+                      height == 0 || flakes.isEmpty()
+                  ) return
+
+                  time += 0.03f
+
+                  for (flake in flakes) {
+
+                      paint.alpha = flake.alpha
+                      canvas.drawCircle(
+                          flake.x, flake.y, flake.radius, paint
+                      )
+
+                      flake.y += flake.speed
+                      flake.x += sin(
+                          (time + flake.phase).toDouble()
+                      ).toFloat() * 0.6f
+
+                      if (flake.y > height + 4f) {
+                          flake.y = -4f
+                          flake.x = Random.nextFloat() * width
+                      }
+
+                      if (flake.x < -4f) flake.x = width + 4f
+                      if (flake.x > width + 4f) flake.x = -4f
+                  }
+
+                  postInvalidateDelayed(33)
+              }
+
+              fun resume() {
+                  if (snowEnabled) invalidate()
+              }
+          }
+          EOF
+
           cat > app/src/main/java/com/swill/keyboard/MainActivity.kt <<'EOF'
           package com.swill.keyboard
 
@@ -160,6 +255,8 @@ jobs:
               override fun onCreate(state: Bundle?) {
                   super.onCreate(state)
 
+                  val prefs = getSharedPreferences("swill", MODE_PRIVATE)
+
                   val root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       gravity = Gravity.CENTER
@@ -176,11 +273,11 @@ jobs:
                   }
 
                   val subtitle = TextView(this).apply {
-                      text = "KEYBOARD\n\nПиши как хочешь.\n\nv0.1 ALPHA"
+                      text = "KEYBOARD\n\nПиши как хочешь.\n\nv0.2 ALPHA"
                       textSize = 16f
                       setTextColor(Color.LTGRAY)
                       gravity = Gravity.CENTER
-                      setPadding(0, 24, 0, 70)
+                      setPadding(0, 24, 0, 50)
                   }
 
                   val activate = Button(this).apply {
@@ -202,8 +299,6 @@ jobs:
                       }
                   }
 
-                  val prefs = getSharedPreferences("swill", MODE_PRIVATE)
-
                   val snow = Switch(this).apply {
                       text = "  Снегопад"
                       setTextColor(Color.WHITE)
@@ -212,7 +307,18 @@ jobs:
                       setOnCheckedChangeListener { _, enabled ->
                           prefs.edit().putBoolean("snow", enabled).apply()
                       }
-                      setPadding(0, 40, 0, 40)
+                      setPadding(0, 30, 0, 10)
+                  }
+
+                  val autocorrect = Switch(this).apply {
+                      text = "  Автоисправление Т9"
+                      setTextColor(Color.WHITE)
+                      textSize = 18f
+                      isChecked = prefs.getBoolean("autocorrect", true)
+                      setOnCheckedChangeListener { _, enabled ->
+                          prefs.edit().putBoolean("autocorrect", enabled).apply()
+                      }
+                      setPadding(0, 10, 0, 30)
                   }
 
                   val test = EditText(this).apply {
@@ -234,6 +340,7 @@ jobs:
                   root.addView(activate)
                   root.addView(select)
                   root.addView(snow)
+                  root.addView(autocorrect)
                   root.addView(test)
                   root.addView(privacy)
 
@@ -247,100 +354,12 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/java/com/swill/keyboard/SnowView.kt <<'EOF'
-          package com.swill.keyboard
-
-          import android.content.Context
-          import android.graphics.Canvas
-          import android.graphics.Color
-          import android.graphics.Paint
-          import android.view.View
-          import kotlin.math.sin
-          import kotlin.random.Random
-
-          class SnowView(context: Context) : View(context) {
-
-              private data class Flake(
-                  var x: Float,
-                  var y: Float,
-                  val speed: Float,
-                  val radius: Float,
-                  val alpha: Int,
-                  val phase: Float
-              )
-
-              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val flakes = mutableListOf<Flake>()
-              private var time = 0f
-
-              init {
-                  isClickable = false
-                  isFocusable = false
-                  paint.color = Color.WHITE
-              }
-
-              override fun onSizeChanged(
-                  w: Int, h: Int, oldw: Int, oldh: Int
-              ) {
-                  super.onSizeChanged(w, h, oldw, oldh)
-                  flakes.clear()
-
-                  val density = resources.displayMetrics.density
-
-                  repeat(42) {
-                      flakes.add(
-                          Flake(
-                              Random.nextFloat() * w,
-                              Random.nextFloat() * h,
-                              (0.4f + Random.nextFloat()) * density,
-                              (0.45f + Random.nextFloat()) * density,
-                              Random.nextInt(35, 125),
-                              Random.nextFloat() * 6.28f
-                          )
-                      )
-                  }
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  super.onDraw(canvas)
-
-                  if (!isShown || width == 0 || height == 0) return
-
-                  time += 0.025f
-
-                  for (flake in flakes) {
-                      paint.alpha = flake.alpha
-
-                      canvas.drawCircle(
-                          flake.x,
-                          flake.y,
-                          flake.radius,
-                          paint
-                      )
-
-                      flake.y += flake.speed
-                      flake.x += sin(
-                          (time + flake.phase).toDouble()
-                      ).toFloat() * 0.45f
-
-                      if (flake.y > height) {
-                          flake.y = -5f
-                          flake.x = Random.nextFloat() * width
-                      }
-                  }
-
-                  postInvalidateDelayed(33)
-              }
-          }
-          EOF
-
           cat > app/src/main/java/com/swill/keyboard/SwillIME.kt <<'EOF'
           package com.swill.keyboard
 
           import android.inputmethodservice.InputMethodService
           import android.view.*
           import android.view.inputmethod.EditorInfo
-          import android.widget.*
           import android.graphics.Color
           import android.graphics.drawable.GradientDrawable
           import android.graphics.drawable.StateListDrawable
@@ -348,6 +367,7 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.content.Intent
+          import kotlin.math.abs
 
           class SwillIME : InputMethodService() {
 
@@ -356,27 +376,69 @@ jobs:
               private var symbols = false
               private var privateField = false
 
-              private lateinit var layout: LinearLayout
+              private lateinit var layout: SnowLayout
               private lateinit var suggestions: LinearLayout
-              private lateinit var snow: SnowView
 
               private val handler = Handler(Looper.getMainLooper())
 
-              private val dictionary = listOf(
-                  "привет", "пока", "спасибо", "пожалуйста",
-                  "хорошо", "нормально", "конечно", "короче",
-                  "сегодня", "завтра", "вчера", "сейчас",
-                  "почему", "потому", "просто", "можно",
-                  "хочу", "знаю", "думаю", "понимаю",
-                  "делаешь", "дела", "пойдём", "гулять",
-                  "ахахах", "серьёзно", "вообще", "ладно",
-                  "блять", "блядь", "пиздец", "нахуй",
-                  "охренеть", "ахуеть", "заебали",
-                  "заебался", "хуй", "сука", "ебать",
-                  "hello", "thanks", "please", "good",
-                  "morning", "today", "tomorrow", "sorry",
-                  "swill", "keyboard"
-              )
+              private val dictionary = (
+                  "и,в,не,на,я,быть,он,с,что,а,по,это,она,этот,к,но,они,мы," +
+                  "как,из,у,который,то,за,свой,весь,год,от,так,о,для,ты,же," +
+                  "все,тот,мочь,вы,человек,такой,его,сказать,только,или," +
+                  "ещё,бы,себя,один,уже,до,время,если,сам,когда,другой,вот," +
+                  "говорить,наш,мой,знать,стать,при,чтобы,дело,жизнь,кто," +
+                  "первый,очень,два,день,её,новый,рука,даже,во,со,раз,где," +
+                  "там,под,можно,ну,какой,после,их,работа,без,самый,потом," +
+                  "надо,хотеть,ли,слово,идти,большой,должен,место,иметь," +
+                  "видеть,видел,видела,видели,смотреть,смотрел,смотрю," +
+                  "читать,читал,читаю,писать,писал,пишу,слушать,слушал," +
+                  "слышать,слышал,думать,думаю,думаешь,думал,понимать," +
+                  "понимаю,понял,поняла,поняли,спросить,спросил,спросила," +
+                  "ответить,ответил,ответила,делать,делаю,делаешь,делал," +
+                  "делала,делали,сделать,сделал,сделала,сделали,ждать,жду," +
+                  "иду,идёшь,шёл,шла,прийти,пришёл,пришла,пришли,ушёл,ушла," +
+                  "ушли,взять,взял,взяла,дать,дал,дала,могу,можешь,может," +
+                  "можем,можете,нужно,нельзя,помню,помнишь,знаю,знаешь," +
+                  "знает,знаем,хочу,хочешь,хочет,хотим,хотят,люблю,любишь," +
+                  "любит,любят,иди,идём,пойдём,пошли,пойдёшь,приходи,заходи," +
+                  "звони,пиши,жди,посмотри,смотри,слушай,ответь,скажи,спроси," +
+                  "добавь,купи,принеси,помоги,помогите,друг,друзья,подруга," +
+                  "друзей,мама,папа,брат,сестра,семья,дом,домой,школа,школу," +
+                  "урок,уроки,работать,играть,игра,игры,игру,телефон," +
+                  "телефона,интернет,компьютер,сообщение,сообщения,написать," +
+                  "напиши,позвонить,позвони,видео,фото,картинка,музыка,песня," +
+                  "фильм,сериал,книга,гулять,еда,вода,чай,кофе,утро,утром," +
+                  "днём,вечер,вечером,ночь,ночью,сегодня,завтра,вчера,сейчас," +
+                  "щас,теперь,раньше,позже,долго,быстро,медленно,рано,поздно," +
+                  "скоро,недавно,давно,привет,прив,здравствуй,здрасте,пока," +
+                  "свидания,спасибо,спс,большое,пожалуйста,пж,извини," +
+                  "извините,прости,простите,сорян,сори,сорри,да,нет,ок,окей," +
+                  "ладно,договорились,хорошо,хорош,отлично,супер,класс,круто," +
+                  "жесть,офигенно,охрененно,реально,честно,правда,серьёзно," +
+                  "серьезно,конечно,точно,именно,вообще,короче,короч,крч," +
+                  "кстати,кст,значит,просто,типа,может,наверное,наверно," +
+                  "наверняка,вроде,кажется,казалось,еще,много,мало,больше," +
+                  "меньше,лучше,хуже,выше,ниже,тут,здесь,сюда,туда,откуда," +
+                  "почему,потому,зачем,сколько,какая,какие,которая,которые," +
+                  "чей,чья,мой,моя,моё,мои,твой,твоя,твоё,твои,своя,своё," +
+                  "свои,наша,наше,наши,ваш,ваша,ваше,ваши,этого,этому,этой," +
+                  "этих,этим,та,те,того,тому,той,тех,тем,всё,всех,всем,всей," +
+                  "вся,блять,блядь,бля,пиздец,пиздато,нахуй,нахуя,охуел," +
+                  "охуеть,охуенно,ахуеть,ахуел,ахуенно,заебал,заебали,заебись," +
+                  "заебался,заебаться,хуй,хуйня,сука,суки,ебать,ебал,ебу,ебёт," +
+                  "ёбаный,ебаный,пиздеть,пиздишь,пиздёж,охренел,охренеть," +
+                  "офигел,офигеть,чёрт,черт,блин,капец,пздц,ахах,ахаха," +
+                  "ахахах,ахахахах,хах,хаха,хахах,лол,кек,омг,кринж,база," +
+                  "краш,чилить,чилл,вайб,вайбово,рофл,рофлит,имба,изи,нуб," +
+                  "нубик,читер,читерить,душнила,душный," +
+                  "hello,hi,hey,thanks,thank,you,please,sorry,yes,no,okay," +
+                  "good,bad,nice,cool,great,morning,night,evening,today," +
+                  "tomorrow,yesterday,now,friend,friends,love,like,want," +
+                  "know,think,going,come,home,work,school,game,games,play," +
+                  "watch,video,photo,music,song,movie,book,read,write,time," +
+                  "what,when,where,why,how,who,really,maybe,always,never," +
+                  "swill,keyboard,lol,kek,wtf,omg,gg,easy"
+              ).split(",").filter { it.isNotBlank() }
 
               private val repeatDelete = object : Runnable {
                   override fun run() {
@@ -391,30 +453,16 @@ jobs:
 
               override fun onCreateInputView(): View {
 
-                  val root = FrameLayout(this)
-                  root.setBackgroundColor(Color.BLACK)
-
-                  layout = LinearLayout(this).apply {
+                  layout = SnowLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(dp(2), dp(4), dp(2), dp(6))
+                      setPadding(dp(2), dp(3), dp(2), dp(5))
+                      snowEnabled = getSharedPreferences(
+                          "swill", MODE_PRIVATE
+                      ).getBoolean("snow", true)
                   }
 
-                  root.addView(
-                      layout,
-                      FrameLayout.LayoutParams(
-                          -1, -2
-                      )
-                  )
-
-                  snow = SnowView(this)
-
-                  root.addView(
-                      snow,
-                      FrameLayout.LayoutParams(-1, -1)
-                  )
-
                   buildKeyboard()
-                  return root
+                  return layout
               }
 
               override fun onStartInputView(
@@ -439,25 +487,18 @@ jobs:
                       ((info?.imeOptions ?: 0) and
                           EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
 
-                  if (::snow.isInitialized) {
-                      val enabled = getSharedPreferences(
+                  if (::layout.isInitialized) {
+                      layout.snowEnabled = getSharedPreferences(
                           "swill", MODE_PRIVATE
                       ).getBoolean("snow", true)
-
-                      snow.visibility = if (enabled) {
-                          View.VISIBLE
-                      } else {
-                          View.GONE
-                      }
-                      snow.invalidate()
+                      layout.resume()
+                      buildKeyboard()
                   }
-
-                  if (::layout.isInitialized) buildKeyboard()
               }
 
               override fun onFinishInputView(finishingInput: Boolean) {
                   handler.removeCallbacks(repeatDelete)
-                  super.onFinishInputView(finishingInput)
+                  super.onFinishInputView(finishing)
               }
 
               override fun onDestroy() {
@@ -475,19 +516,19 @@ jobs:
                               Color.parseColor(bottom)
                           )
                       ).apply {
-                          cornerRadius = dp(8).toFloat()
-                          setStroke(1, Color.parseColor("#353535"))
+                          cornerRadius = dp(9).toFloat()
+                          setStroke(1, Color.parseColor("#3a3a3a"))
                       }
                   }
 
                   return StateListDrawable().apply {
                       addState(
                           intArrayOf(android.R.attr.state_pressed),
-                          shape("#898989", "#505050")
+                          shape("#9a9a9a", "#555555")
                       )
                       addState(
                           intArrayOf(),
-                          shape("#292929", "#121212")
+                          shape("#2d2d2d", "#121212")
                       )
                   }
               }
@@ -517,7 +558,12 @@ jobs:
                   val button = TextView(this).apply {
                       text = label
                       gravity = Gravity.CENTER
-                      textSize = if (label.length > 3) 13f else 18f
+                      textSize = when {
+                          label.length > 3 -> 12f
+                          label.length > 1 -> 15f
+                          label.isEmpty() -> 15f
+                          else -> 20f
+                      }
                       setTextColor(Color.WHITE)
                       background = background()
                       isClickable = true
@@ -544,48 +590,64 @@ jobs:
 
                   layout.removeAllViews()
 
-                  val toolbar = addRow(36)
+                  val toolbar = addRow(34)
 
-                  key(toolbar, "⚙") {
+                  key(toolbar, "⚙", 1.2f) {
                       startActivity(
                           Intent(this, MainActivity::class.java)
                               .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                       )
                   }
 
-                  key(toolbar, "S W I L L", 4f) {
+                  key(toolbar, "S W I L L", 7f) {
                       val manager = getSystemService(
                           INPUT_METHOD_SERVICE
                       ) as android.view.inputmethod.InputMethodManager
 
                       manager.showInputMethodPicker()
+                  }.setTextColor(Color.GRAY)
+
+                  key(toolbar, "❄", 1.2f) {
+                      val prefs = getSharedPreferences(
+                          "swill", MODE_PRIVATE
+                      )
+
+                      val enable = !prefs.getBoolean("snow", true)
+
+                      prefs.edit().putBoolean("snow", enable).apply()
+                      layout.snowEnabled = enable
+                      layout.resume()
                   }
 
-                  key(toolbar, "❄") {
-                      val enable = snow.visibility != View.VISIBLE
-                      snow.visibility = if (enable) View.VISIBLE else View.GONE
-
-                      getSharedPreferences("swill", MODE_PRIVATE)
-                          .edit().putBoolean("snow", enable).apply()
-
-                      snow.invalidate()
-                  }
-
-                  suggestions = addRow(37)
+                  suggestions = addRow(38)
                   updateSuggestions()
 
-                  val numberRow = addRow(42)
+                  val numberRow = addRow(46)
+
+                  val symbolMap = mapOf(
+                      '1' to "!", '2' to "@", '3' to "#", '4' to "\$",
+                      '5' to "%", '6' to "^", '7' to "&", '8' to "*",
+                      '9' to "(", '0' to ")"
+                  )
+
                   for (c in "1234567890") {
-                      key(numberRow, c.toString()) {
+                      val button = key(numberRow, c.toString()) {
                           insert(c.toString())
+                      }
+
+                      symbolMap[c]?.let { symbol ->
+                          button.setOnLongClickListener {
+                              insert(symbol)
+                              true
+                          }
                       }
                   }
 
                   val rows = when {
                       symbols -> listOf(
-                          "!@#%&*()-+",
-                          "/:;!?\"_'=",
-                          "[]{}<>№"
+                          "!@#%&*()",
+                          "?!=+-_:;",
+                          "\"'«»…№~"
                       )
 
                       russian -> listOf(
@@ -603,7 +665,7 @@ jobs:
 
                   rows.forEachIndexed { index, letters ->
 
-                      val row = addRow(49)
+                      val row = addRow(58)
 
                       if (index == 2) {
                           key(row, if (upper) "⇪" else "⇧", 1.4f) {
@@ -614,7 +676,7 @@ jobs:
 
                       for (c in letters) {
 
-                          val text = if (upper) {
+                          val text = if (upper && c.isLetter()) {
                               c.uppercaseChar().toString()
                           } else {
                               c.toString()
@@ -660,7 +722,7 @@ jobs:
                       }
                   }
 
-                  val bottom = addRow(51)
+                  val bottom = addRow(62)
 
                   key(bottom, if (symbols) "ABC" else "?123", 1.5f) {
                       symbols = !symbols
@@ -673,13 +735,28 @@ jobs:
                       buildKeyboard()
                   }
 
-                  key(bottom, ",") { insert(",") }
+                  key(bottom, ",") {
+                      insert(",")
+                  }.setOnLongClickListener {
+                      insert("?")
+                      true
+                  }
 
-                  key(bottom, "ПРОБЕЛ", 4f) { insert(" ") }
+                  key(bottom, "", 4f) {
+                      tryAutocorrect()
+                      insert(" ")
+                  }
 
-                  key(bottom, ".") { insert(".") }
+                  key(bottom, ".") {
+                      insert(".")
+                  }.setOnLongClickListener {
+                      insert("!")
+                      true
+                  }
 
                   key(bottom, "↵", 1.5f) {
+                      tryAutocorrect()
+
                       val info = currentInputEditorInfo
                       val action = (info?.imeOptions ?: 0) and
                           EditorInfo.IME_MASK_ACTION
@@ -727,9 +804,7 @@ jobs:
                       ?.getTextBeforeCursor(32, 0)
                       ?.toString() ?: ""
 
-                  return before.takeLastWhile {
-                      it.isLetter()
-                  }
+                  return before.takeLastWhile { it.isLetter() }
               }
 
               private fun distance(a: String, b: String): Int {
@@ -755,6 +830,63 @@ jobs:
                   }
 
                   return previous[b.length]
+              }
+
+              private fun tryAutocorrect() {
+
+                  if (privateField) return
+                  if (!getSharedPreferences("swill", MODE_PRIVATE)
+                          .getBoolean("autocorrect", true)
+                  ) return
+
+                  val word = currentWord()
+                  if (word.length < 4) return
+
+                  val lower = word.lowercase()
+                  if (dictionary.contains(lower)) return
+
+                  var best: String? = null
+                  var bestDistance = Int.MAX_VALUE
+
+                  for (candidate in dictionary) {
+                      if (abs(candidate.length - lower.length) > 2) continue
+
+                      val d = distance(lower, candidate)
+
+                      if (d < bestDistance) {
+                          bestDistance = d
+                          best = candidate
+                      }
+                  }
+
+                  val allowed = if (lower.length >= 7) 2 else 1
+
+                  if (best != null &&
+                      bestDistance in 1..allowed
+                  ) {
+
+                      val replacement =
+                          if (word[0].isUpperCase()) {
+                              best.replaceFirstChar {
+                                  it.uppercaseChar()
+                              }
+                          } else {
+                              best
+                          }
+
+                      val connection = currentInputConnection
+                          ?: return
+
+                      connection.beginBatchEdit()
+                      try {
+                          connection.deleteSurroundingText(
+                              word.length, 0
+                          )
+                          connection.commitText(replacement, 1)
+                      } finally {
+                          connection.endBatchEdit()
+                      }
+                  }
               }
 
               private fun updateSuggestions() {
@@ -813,7 +945,7 @@ jobs:
                       val result = if (
                           original.firstOrNull()?.isUpperCase() == true
                       ) {
-                          variant.replaceFirstChar { it.uppercase() }
+                          variant.replaceFirstChar { it.uppercaseChar() }
                       } else {
                           variant
                       }
@@ -838,7 +970,7 @@ jobs:
                           updateSuggestions()
                       }
 
-                      button.textSize = 14f
+                      button.textSize = 15f
                   }
               }
           }
@@ -849,11 +981,11 @@ jobs:
 
       - name: Rename APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk SWILL-0.1-Alpha.apk
+          cp app/build/outputs/apk/debug/app-debug.apk SWILL-0.2-Alpha.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SWILL-Keyboard-0.1-Alpha
-          path: SWILL-0.1-Alpha.apk
+          name: SWILL-Keyboard-0.2-Alpha
+          path: SWILL-0.2-Alpha.apk
           retention-days: 14
